@@ -10,19 +10,19 @@
                 <!-- Repository URL Input -->
                 <div class="relative w-full h-full">
                     <div class="w-full h-full rounded bg-gray-900 translate-y-1 translate-x-1 absolute inset-0 z-10"></div>
-                    <input type="text"
+                    <textarea
                            name="input_text"
                            id="input_text"
                            placeholder="https://github.com/..."
-                           value="{{ repo_url if repo_url else '' }}"
                            required
-                           class="border-[3px] w-full relative z-20 border-gray-900 placeholder-gray-600 text-lg font-medium focus:outline-none py-3.5 px-6 rounded bg-[#E8F0FE]">
+                           rows="1"
+                           class="border-[3px] w-full relative z-20 border-gray-900 placeholder-gray-600 text-lg font-medium focus:outline-none py-3.5 px-6 rounded bg-[#E8F0FE] resize-none overflow-hidden">{{ repo_url if repo_url else '' }}</textarea>
                 </div>
                 <!-- Ingest button -->
                 <div class="relative w-auto flex-shrink-0 h-full group">
                     <div class="w-full h-full rounded bg-gray-800 translate-y-1 translate-x-1 absolute inset-0 z-10"></div>
                     <button type="submit"
-                            class="py-3.5 rounded px-6 group-hover:-translate-y-px group-hover:-translate-x-px ease-out duration-300 z-20 relative w-full border-[3px] border-gray-900 font-medium bg-[#ffc480] tracking-wide text-lg flex-shrink-0 text-gray-900">
+                            class="py-3.5 rounded px-6 group-hover:-translate-y-px group-hover:-translate-x-px ease-out duration-300 z-20 relative w-full border-[3px] border-gray-900 font-medium bg-[#ffc480] tracking-wide text-lg flex-shrink-0 text-gray-900 h-full">
                         Ingest
                     </button>
                 </div>
@@ -30,6 +30,18 @@
             <!-- Hidden fields -->
             <input type="hidden" name="pattern_type" value="exclude">
             <input type="hidden" name="pattern" value="">
+            <!-- Analysis Type Selection -->
+            <div class="mt-4 flex flex-row items-center space-x-6">
+                <span class="text-gray-900 font-medium">Analysis Type:</span>
+                <label class="inline-flex items-center">
+                    <input type="radio" class="form-radio text-gray-900 focus:ring-gray-900" name="analysis_type" value="full" checked>
+                    <span class="ml-2 text-gray-800">Full Analysis</span>
+                </label>
+                <label class="inline-flex items-center">
+                    <input type="radio" class="form-radio text-gray-900 focus:ring-gray-900" name="analysis_type" value="meta">
+                    <span class="ml-2 text-gray-800">Meta Only</span>
+                </label>
+            </div>
             <!-- Controls row: pattern selector, file size slider, PAT checkbox with PAT field below -->
             <div id="controlsRow"
                  class="mt-7 grid gap-6 grid-cols-1 sm:grid-cols-[3fr_2fr] md:gap-x-10 lg:grid-cols-[5fr_4fr_4fr] lg:gap-y-0">

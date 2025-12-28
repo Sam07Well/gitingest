@@ -120,6 +120,9 @@ gitingest https://github.com/coderamp-labs/gitingest
 
 # or from specific subdirectory
 gitingest https://github.com/coderamp-labs/gitingest/tree/main/src/gitingest/utils
+
+# Meta Analysis (only README, LICENSE, description, and stats)
+# Currently supported via Web Interface or Python API, CLI support pending.
 ```
 
 For private repositories, use the `--token/-t` option.

@@ -23,6 +23,7 @@ async def _perform_ingestion(
     pattern_type: str,
     pattern: str,
     token: str | None,
+    analysis_type: str = "full",
 ) -> JSONResponse:
     """Run ``process_query`` and wrap the result in a ``FastAPI`` ``JSONResponse``.
 
@@ -37,6 +38,7 @@ async def _perform_ingestion(
             pattern_type=pattern_type,
             pattern=pattern,
             token=token,
+            analysis_type=analysis_type,
         )
 
         if isinstance(result, IngestErrorResponse):

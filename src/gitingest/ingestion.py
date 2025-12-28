@@ -59,6 +59,9 @@ def ingest_query(query: IngestionQuery) -> tuple[str, str, str]:
         msg = f"{query.slug} cannot be found"
         raise ValueError(msg)
 
+    if query.analysis_type == "meta":
+        return ingest_meta_query(query)
+
     if (query.type and query.type == "blob") or query.local_path.is_file():
         # TODO: We do this wrong! We should still check the branch and commit!
         logger.info("Processing single file", extra={"file_path": str(path)})
@@ -323,3 +326,92 @@ def limit_exceeded(stats: FileSystemStats, depth: int) -> bool:
         return True  # TODO: end recursion
 
     return False
+
+
+def ingest_meta_query(query: IngestionQuery) -> tuple[str, str, str]:
+    """Run the meta ingestion process for a parsed query.
+
+    Parameters
+    ----------
+    query : IngestionQuery
+        The parsed query object.
+
+    Returns
+    -------
+    tuple[str, str, str]
+        A tuple containing the summary, directory structure, and file contents.
+
+    """
+    logger.info("Starting meta ingestion", extra={"slug": query.slug})
+    subpath = Path(query.subpath.strip("/")).as_posix()
+    path = query.local_path / subpath
+
+    # 1. Gather basic stats and languages
+    stats = FileSystemStats()
+    languages = {}
+    _gather_stats(path, stats, languages)
+
+    # 2. Find README and LICENSE
+    readme_content = ""
+    license_content = ""
+
+    for file in path.glob("*"):
+        if file.is_file():
+            name_lower = file.name.lower()
+            if name_lower.startswith("readme"):
+                try:
+                    readme_content = f"File: {file.name}\n================\n{file.read_text(errors='ignore')}\n\n"
+                except Exception:
+                    pass
+            elif name_lower.startswith("license") or name_lower.startswith("copying"):
+                try:
+                    license_content = f"File: {file.name}\n================\n{file.read_text(errors='ignore')}\n\n"
+                except Exception:
+                    pass
+
+    content = readme_content + license_content
+
+    # Summary
+    summary = f"Repository: {query.user_name}/{query.repo_name}\n"
+    # Note: Description fetching is async and handled in query_processor or handled here if we make this async?
+    # Since ingest_query is sync, we can't easily await here without changing signature.
+    # We will assume description is fetched before or we skip it here and prepend it later.
+
+    summary += f"Files: {stats.total_files}\n"
+    summary += f"Size: {stats.total_size} bytes\n"
+
+    # Languages
+    if languages:
+        summary += "Languages:\n"
+        # Sort by count descending
+        sorted_langs = sorted(languages.items(), key=lambda x: x[1], reverse=True)
+        for ext, count in sorted_langs:
+             summary += f"  - {ext}: {count} files\n"
+
+    # Tree
+    tree = f"{query.slug}/\n"
+    # Maybe list top level files/dirs?
+    for item in sorted(path.iterdir()):
+        prefix = "├── "
+        if item.is_dir():
+             tree += f"{prefix}{item.name}/\n"
+        else:
+             tree += f"{prefix}{item.name}\n"
+
+    return summary, tree, content
+
+
+def _gather_stats(path: Path, stats: FileSystemStats, languages: dict) -> None:
+    """Recursively gather statistics and languages."""
+    for item in path.iterdir():
+        if item.is_file():
+            stats.total_files += 1
+            stats.total_size += item.stat().st_size
+            ext = item.suffix.lower()
+            if ext:
+                languages[ext] = languages.get(ext, 0) + 1
+            else:
+                languages["(no extension)"] = languages.get("(no extension)", 0) + 1
+
+        elif item.is_dir() and not item.name.startswith("."):
+            _gather_stats(item, stats, languages)

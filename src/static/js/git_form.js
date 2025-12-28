@@ -35,6 +35,22 @@ function toggleAccessSettings() {
 document.addEventListener('DOMContentLoaded', () => {
     toggleAccessSettings();
     changePattern();
+
+    const inputText = document.getElementById('input_text');
+    if (inputText) {
+        // Auto-resize textarea
+        inputText.addEventListener('input', function() {
+            this.style.height = 'auto';
+            this.style.height = (this.scrollHeight) + 'px';
+        });
+        // Handle pasted content
+        inputText.addEventListener('paste', function() {
+             setTimeout(() => {
+                this.style.height = 'auto';
+                this.style.height = (this.scrollHeight) + 'px';
+             }, 0);
+        });
+    }
 });
 
 

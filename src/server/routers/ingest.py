@@ -46,6 +46,7 @@ async def api_ingest(
         pattern_type=ingest_request.pattern_type.value,
         pattern=ingest_request.pattern,
         token=ingest_request.token,
+        analysis_type=ingest_request.analysis_type,
     )
     # limit URL to 255 characters
     ingest_counter.labels(status=response.status_code, url=ingest_request.input_text[:255]).inc()
@@ -88,6 +89,7 @@ async def api_ingest_get(
         pattern_type=pattern_type,
         pattern=pattern,
         token=token or None,
+        analysis_type="full",
     )
     # limit URL to 255 characters
     ingest_counter.labels(status=response.status_code, url=f"{user}/{repository}"[:255]).inc()

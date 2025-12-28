@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Final, Generator, Iterable
 from urllib.parse import urlparse, urlunparse
 
 import git
+import httpx
 
 from gitingest.utils.compat_func import removesuffix
 from gitingest.utils.exceptions import InvalidGitHubTokenError
@@ -529,3 +530,43 @@ def _pick_commit_sha(lines: Iterable[str]) -> str | None:
             first_non_peeled = sha
 
     return first_non_peeled  # branch or lightweight tag (or None)
+
+
+async def fetch_repo_description(url: str, token: str | None = None) -> str:
+    """Fetch the repository description from GitHub API.
+
+    Parameters
+    ----------
+    url : str
+        The URL of the repository.
+    token : str | None
+        GitHub personal access token (PAT).
+
+    Returns
+    -------
+    str
+        The repository description, or an empty string if not found.
+
+    """
+    try:
+        hostname, owner, repo = _parse_github_url(url)
+        if hostname != "github.com":
+            return ""
+
+        api_url = f"https://api.github.com/repos/{owner}/{repo}"
+        headers = {
+            "Accept": "application/vnd.github.v3+json",
+            "User-Agent": "gitingest",
+        }
+        if token:
+            headers["Authorization"] = f"token {token}"
+
+        async with httpx.AsyncClient() as client:
+            response = await client.get(api_url, headers=headers)
+            if response.status_code == 200:
+                data = response.json()
+                return data.get("description") or ""
+    except Exception as exc:
+        logger.warning(f"Failed to fetch repo description: {exc}")
+
+    return ""

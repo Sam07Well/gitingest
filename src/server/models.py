@@ -45,6 +45,7 @@ class IngestRequest(BaseModel):
     pattern_type: PatternType = Field(default=PatternType.EXCLUDE, description="Pattern type for file filtering")
     pattern: str = Field(default="", description="Glob/regex pattern for file filtering")
     token: str | None = Field(default=None, description="GitHub PAT for private repositories")
+    analysis_type: str = Field(default="full", description="Type of analysis: full or meta")
 
     @field_validator("input_text")
     @classmethod
@@ -53,7 +54,7 @@ class IngestRequest(BaseModel):
         if not v.strip():
             err = "input_text cannot be empty"
             raise ValueError(err)
-        return removesuffix(v.strip(), ".git")
+        return v
 
     @field_validator("pattern")
     @classmethod
@@ -97,6 +98,7 @@ class IngestSuccessResponse(BaseModel):
     default_max_file_size: int = Field(..., description="File size slider position used")
     pattern_type: str = Field(..., description="Pattern type used")
     pattern: str = Field(..., description="Pattern used")
+    analysis_type: str = Field(default="full", description="Type of analysis: full or meta")
 
 
 class IngestErrorResponse(BaseModel):
@@ -158,6 +160,7 @@ class QueryForm(BaseModel):
     pattern_type: str
     pattern: str
     token: str | None = None
+    analysis_type: str = "full"
 
     @classmethod
     def as_form(
@@ -167,6 +170,7 @@ class QueryForm(BaseModel):
         pattern_type: StrForm,
         pattern: StrForm,
         token: OptStrForm,
+        analysis_type: StrForm = "full",
     ) -> QueryForm:
         """Create a QueryForm from FastAPI form parameters.
 
@@ -182,6 +186,8 @@ class QueryForm(BaseModel):
             Glob/regex pattern string.
         token : OptStrForm
             GitHub personal access token (PAT) for accessing private repositories.
+        analysis_type : StrForm
+            The type of analysis (``full`` or ``meta``).
 
         Returns
         -------
@@ -195,4 +201,5 @@ class QueryForm(BaseModel):
             pattern_type=pattern_type,
             pattern=pattern,
             token=token,
+            analysis_type=analysis_type or "full",
         )
