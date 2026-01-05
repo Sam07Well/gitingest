@@ -70,6 +70,7 @@ class IngestionQuery(BaseModel):  # pylint: disable=too-many-instance-attributes
     include_patterns: set[str] | None = None
     include_submodules: bool = Field(default=False)
     s3_url: str | None = None
+    analysis_type: str = Field(default="full")
 
     def extract_clone_config(self) -> CloneConfig:
         """Extract the relevant fields for the CloneConfig object.

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, cast
 from gitingest.clone import clone_repo
 from gitingest.ingestion import ingest_query
 from gitingest.query_parser import parse_remote_repo
-from gitingest.utils.git_utils import resolve_commit, validate_github_token
+from gitingest.utils.git_utils import resolve_commit, validate_github_token, fetch_repo_description
 from gitingest.utils.logging_config import get_logger
 from gitingest.utils.pattern_utils import process_patterns
 from server.models import IngestErrorResponse, IngestResponse, IngestSuccessResponse, PatternType, S3Metadata
@@ -232,6 +232,7 @@ async def process_query(
     pattern_type: PatternType,
     pattern: str,
     token: str | None = None,
+    analysis_type: str = "full",
 ) -> IngestResponse:
     """Process a query by parsing input, cloning a repository, and generating a summary.
 
@@ -250,6 +251,8 @@ async def process_query(
         Pattern to include or exclude in the query, depending on the pattern type.
     token : str | None
         GitHub personal access token (PAT) for accessing private repositories.
+    analysis_type : str
+        The type of analysis (full or meta).
 
     Returns
     -------
@@ -265,80 +268,142 @@ async def process_query(
     if token:
         validate_github_token(token)
 
-    try:
-        query = await parse_remote_repo(input_text, token=token)
-    except Exception as exc:
-        logger.warning("Failed to parse remote repository", extra={"input_text": input_text, "error": str(exc)})
-        return IngestErrorResponse(error=str(exc))
+    urls = [line.strip() for line in input_text.splitlines() if line.strip()]
+    if not urls:
+        return IngestErrorResponse(error="No URLs provided")
 
-    query.url = cast("str", query.url)
-    query.max_file_size = max_file_size * 1024  # Convert to bytes since we currently use KB in higher levels
-    query.ignore_patterns, query.include_patterns = process_patterns(
-        exclude_patterns=pattern if pattern_type == PatternType.EXCLUDE else None,
-        include_patterns=pattern if pattern_type == PatternType.INCLUDE else None,
-    )
+    # Process multiple URLs
+    # We will aggregate content, but for the response object we need one "main" result.
+    # We'll use the first one as primary for metadata like repo_url.
+    # Or we can create a composite result.
 
-    # Check if digest already exists on S3 before cloning
-    s3_response = await _check_s3_cache(
-        query=query,
-        input_text=input_text,
-        max_file_size=max_file_size,
-        pattern_type=pattern_type.value,
-        pattern=pattern,
-        token=token,
-    )
-    if s3_response:
-        return s3_response
+    full_summary = ""
+    full_tree = ""
+    full_content = ""
+    first_query = None
+    short_repo_url = ""
 
-    clone_config = query.extract_clone_config()
-    await clone_repo(clone_config, token=token)
+    for url_input in urls:
+        try:
+            query = await parse_remote_repo(url_input, token=token)
+            query.analysis_type = analysis_type
 
-    short_repo_url = f"{query.user_name}/{query.repo_name}"
+            # For the first repo, keep the query for later reference
+            if not first_query:
+                first_query = query
 
-    # The commit hash should always be available at this point
-    if not query.commit:
-        msg = "Unexpected error: no commit hash found"
-        raise RuntimeError(msg)
+            query.url = cast("str", query.url)
+            query.max_file_size = max_file_size * 1024
+            query.ignore_patterns, query.include_patterns = process_patterns(
+                exclude_patterns=pattern if pattern_type == PatternType.EXCLUDE else None,
+                include_patterns=pattern if pattern_type == PatternType.INCLUDE else None,
+            )
 
-    try:
-        summary, tree, content = ingest_query(query)
-        digest_content = tree + "\n" + content
-        _store_digest_content(query, clone_config, digest_content, summary, tree, content)
-    except Exception as exc:
-        _print_error(query.url, exc, max_file_size, pattern_type, pattern)
-        # Clean up repository even if processing failed
-        _cleanup_repository(clone_config)
-        return IngestErrorResponse(error=f"{exc!s}")
+            # Check if digest already exists on S3 before cloning (ONLY if single URL and full analysis)
+            if len(urls) == 1 and analysis_type == "full":
+                s3_response = await _check_s3_cache(
+                    query=query,
+                    input_text=input_text,
+                    max_file_size=max_file_size,
+                    pattern_type=pattern_type.value,
+                    pattern=pattern,
+                    token=token,
+                )
+                if s3_response:
+                    return s3_response
 
-    if len(content) > MAX_DISPLAY_SIZE:
-        content = (
+            clone_config = query.extract_clone_config()
+            await clone_repo(clone_config, token=token)
+
+            # The commit hash should always be available at this point
+            if not query.commit:
+                msg = "Unexpected error: no commit hash found"
+                raise RuntimeError(msg)
+
+            # For meta analysis, fetch description
+            description = ""
+            if analysis_type == "meta":
+                description = await fetch_repo_description(query.url, token=token)
+
+            try:
+                summary, tree, content = ingest_query(query)
+
+                if analysis_type == "meta" and description:
+                     # Insert description after "Repository: ..." line
+                     lines = summary.splitlines()
+                     if lines:
+                         lines.insert(1, f"Description: {description}")
+                         summary = "\n".join(lines) + "\n"
+
+                # Aggregate results
+                full_summary += f"--- {query.user_name}/{query.repo_name} ---\n{summary}\n"
+                full_tree += f"--- {query.user_name}/{query.repo_name} ---\n{tree}\n"
+                full_content += f"--- {query.user_name}/{query.repo_name} ---\n{content}\n"
+
+                if not short_repo_url:
+                    short_repo_url = f"{query.user_name}/{query.repo_name}"
+                else:
+                    short_repo_url += f", {query.user_name}/{query.repo_name}"
+
+            except Exception as exc:
+                _print_error(query.url, exc, max_file_size, pattern_type.value, pattern)
+                # Clean up repository even if processing failed
+                _cleanup_repository(clone_config)
+                # Continue with other repos? Or fail?
+                # User likely wants partial success or failure report.
+                # We'll append error to content.
+                full_content += f"--- {url_input} ---\nError processing: {exc}\n\n"
+
+            # Clean up
+            _cleanup_repository(clone_config)
+
+        except Exception as exc:
+             logger.warning("Failed to process repository", extra={"input_text": url_input, "error": str(exc)})
+             full_content += f"--- {url_input} ---\nError parsing/cloning: {exc}\n\n"
+
+    # Final response construction
+    if not first_query:
+         return IngestErrorResponse(error="No valid repositories processed")
+
+    # If only one repo, we might want to behave as before (S3 upload etc).
+    # If multiple, we might skip S3 or create a special object.
+    # For now, we reuse the first query ID for generating download URL/file.
+
+    digest_content = full_tree + "\n" + full_content
+
+    # Store locally using first query ID (since we need an ID for the file)
+    # We fake a clone_config for local path based on first query
+    first_clone_config = first_query.extract_clone_config()
+    # We need to use the ID based path
+    local_txt_file = Path(first_clone_config.local_path).parent.parent / str(first_query.id) / f"{first_query.slug}.txt" # Wait, extract_clone_config uses local_path from query
+
+    # Ingest query puts things in TMP_BASE_PATH / id / slug
+    # We want to write to TMP_BASE_PATH / id / slug.txt?
+    # _store_digest_content does: local_txt_file = Path(clone_config.local_path).with_suffix(".txt")
+
+    # We need to manually write if we have multiple or modified content
+    # Let's use _store_digest_content with the first query but the full content.
+    _store_digest_content(first_query, first_clone_config, digest_content, full_summary, full_tree, full_content)
+
+    if len(full_content) > MAX_DISPLAY_SIZE:
+        full_content = (
             f"(Files content cropped to {int(MAX_DISPLAY_SIZE / 1_000)}k characters, "
-            "download full ingest to see more)\n" + content[:MAX_DISPLAY_SIZE]
+            "download full ingest to see more)\n" + full_content[:MAX_DISPLAY_SIZE]
         )
 
-    _print_success(
-        url=query.url,
-        max_file_size=max_file_size,
-        pattern_type=pattern_type,
-        pattern=pattern,
-        summary=summary,
-    )
-
-    digest_url = _generate_digest_url(query)
-
-    # Clean up the repository after successful processing
-    _cleanup_repository(clone_config)
+    digest_url = _generate_digest_url(first_query)
 
     return IngestSuccessResponse(
         repo_url=input_text,
-        short_repo_url=short_repo_url,
-        summary=summary,
+        short_repo_url=short_repo_url[:100] + "..." if len(short_repo_url) > 100 else short_repo_url,
+        summary=full_summary,
         digest_url=digest_url,
-        tree=tree,
-        content=content,
+        tree=full_tree,
+        content=full_content,
         default_max_file_size=max_file_size,
         pattern_type=pattern_type,
         pattern=pattern,
+        analysis_type=analysis_type,
     )
 
 
